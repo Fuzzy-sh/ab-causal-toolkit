@@ -1,0 +1,37 @@
+{
+  "ground_truth_ate": 3.0,
+  "balance_max_abs_smd": {
+    "before_weighting": 0.38912883252149777,
+    "after_weighting": 0.0015971507411017738
+  },
+  "balance_before": {
+    "prior_purchases": 0.32495509321117527,
+    "is_desktop": 0.38912883252149777,
+    "tenure_days": -0.2470881334183368
+  },
+  "balance_after": {
+    "prior_purchases": 0.0015971507411017738,
+    "is_desktop": 0.00038081770204899704,
+    "tenure_days": -0.000343450555042736
+  },
+  "estimates": {
+    "naive_diff_in_means": 6.872429937851159,
+    "ipw": 3.007928429297401,
+    "aipw_doubly_robust": 2.995084372712622
+  },
+  "bootstrap_ci95": {
+    "ipw": [
+      2.82105179470106,
+      3.197809282182774
+    ],
+    "aipw": [
+      2.8139824621128735,
+      3.181178290485043
+    ]
+  },
+  "bias_vs_truth": {
+    "naive": 3.872429937851159,
+    "ipw": 0.007928429297400896,
+    "aipw": -0.004915627287378044
+  }
+}

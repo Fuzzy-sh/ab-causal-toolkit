@@ -1,0 +1,55 @@
+{
+  "ground_truth": {
+    "conversion_lift": 0.03,
+    "revenue_ate": 3.0
+  },
+  "srm_check": {
+    "observed_split": [
+      29860,
+      30140
+    ],
+    "expected_split": [
+      30000.0,
+      30000.0
+    ],
+    "chisq": 1.3066666666666666,
+    "p_value": 0.2529990614746843,
+    "srm_detected": 0.0
+  },
+  "conversion": {
+    "rate_control": 0.3309444072337575,
+    "rate_treatment": 0.3596549435965494,
+    "absolute_lift": 0.028710536362791916,
+    "relative_lift": 0.08675335112254268,
+    "z_stat": 7.395081067382488,
+    "p_value": 1.412203687323199e-13,
+    "ci95": [
+      0.02110537220103697,
+      0.036315700524546864
+    ],
+    "significant": 1.0
+  },
+  "revenue": {
+    "mean_control": 34.318074337582914,
+    "mean_treatment": 37.35184194071073,
+    "absolute_lift": 3.0337676031278136,
+    "t_stat": 25.514641389260145,
+    "p_value": 7.874131786418653e-143,
+    "ci95": [
+      2.800717287899669,
+      3.266817918355958
+    ],
+    "significant": 1.0
+  },
+  "cuped": {
+    "theta": 0.5168462745737062,
+    "lift_raw": 3.0337676031278136,
+    "lift_cuped": 3.0589144054018362,
+    "variance_reduction_pct": 19.96763544257304
+  },
+  "planning": {
+    "base_rate": 0.34536666666666666,
+    "n_for_1pp_lift_per_arm": 35729,
+    "mde_at_current_n": 0.010890835626767764
+  }
+}
