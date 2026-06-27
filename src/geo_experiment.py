@@ -39,6 +39,12 @@ def main():
     print("Balance check (pre-intervention):")
     print("  rows  ", pre.assignment.value_counts().to_dict())
     print("  bookings sum", pre.groupby("assignment").bookings.sum().round(0).to_dict())
+    # output:
+    #   Balance check (pre-intervention):
+    #     rows   {'control': 2050, 'treatment': 2050}
+    #     bookings sum {'control': 1176863, 'treatment': 1175964}
+    #   -> arms are balanced: equal row counts and near-identical pre-period bookings,
+    #      so any test-period gap is due to the ads, not pre-existing differences.
 
     # --- 2. Experiment-period group summary (raw mean, log mean, cost) ---
     # Bookings are skewed across geos, so Matt also looks at the log mean to compare the
@@ -51,6 +57,13 @@ def main():
     })
     print("\nExperiment-period summary:")
     print(summary.round(2))
+    # output:
+    #   Experiment-period summary:
+    #               mean_bookings  mean_log_bookings  mean_cost
+    #   assignment
+    #   control            734.59               5.75        0.0
+    #   treatment          832.26               5.96       35.9
+    #   -> treatment books ~98 more per geo/day than control, and spends $35.90/day on ads.
 
     # --- 3. Two-sided t-test: difference in means = average treatment effect ---
     # H0: no difference in mean bookings between control and treatment.
@@ -64,6 +77,9 @@ def main():
     ci = (ate - 1.96 * se, ate + 1.96 * se)                       # ~95% confidence interval
     print(f"\nTwo-sided t-test:  ATE = {ate:.1f}  (95% CI [{ci[0]:.1f}, {ci[1]:.1f}])  "
           f"t = {t:.2f}  p = {p:.3f}")
+    # output:  Two-sided t-test:  ATE = 97.7  (95% CI [11.6, 183.8])  t = 2.22  p = 0.026
+    #   -> the ads add ~98 bookings per geo/day; statistically significant (p < 0.05),
+    #      but the confidence interval is wide (almost touches 0) -> ad effects are noisy.
     # NOTE: the CI is wide and nearly touches zero. Ad effects are noisy — this is exactly
     # why the lab follows up with CausalImpact / GeoLift (see the TBR cross-check below).
 
@@ -71,6 +87,8 @@ def main():
     Xt = (exp.assignment == "treatment").astype(int).values.reshape(-1, 1)
     coef = LinearRegression().fit(Xt, exp.bookings.values).coef_[0]
     print(f"lm(bookings ~ assignment) treatment coefficient = {coef:.1f}  (matches the ATE)")
+    # output:  lm(bookings ~ assignment) treatment coefficient = 97.7  (matches the ATE)
+    #   -> proves the t-test and a regression give the SAME number (97.7).
 
     # --- 4. Business answers: incremental bookings + ROAS ---
     # Total incremental bookings = ATE per geo-day x number of treated geo-days.
@@ -81,6 +99,10 @@ def main():
     roas = bookings_increase / cost
     print(f"\nbookings increase = {n_treat_obs} obs x {ate:.1f} = ${bookings_increase:,.0f}")
     print(f"ad spend = ${cost:,.0f}   =>   ROAS = {roas:.2f}x")
+    # output:
+    #   bookings increase = 1400 obs x 97.7 = $136,734
+    #   ad spend = $50,260   =>   ROAS = 2.72x
+    #   -> the campaign generated ~$137k in extra bookings for $50k spend: ~$2.72 back per $1.
 
     # --- 5. Bonus: Time-Based Regression (the intermediate technique) ---
     # Instead of a flat mean comparison, use the CONTROL geos as a "synthetic counterfactual":
@@ -93,6 +115,8 @@ def main():
     cf = reg.predict(daily.loc[per == 1, ["control"]])           # counterfactual treatment
     tbr_lift = (daily.loc[per == 1, "treatment"].values - cf).sum() / cf.sum() * 100
     print(f"\n[bonus] TBR relative lift cross-check: {tbr_lift:+.1f}%")
+    # output:  [bonus] TBR relative lift cross-check: +13.5%
+    #   -> a second, independent method agrees: the ads lifted bookings ~+13-14%.
 
 
 if __name__ == "__main__":

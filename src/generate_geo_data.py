@@ -108,3 +108,8 @@ if __name__ == "__main__":
     print(f"experiment-period mean bookings: control {m['control']:.1f}  treatment {m['treatment']:.1f}"
           f"  (ATE ~ {m['treatment']-m['control']:.1f})")
     print(f"total ad cost: ${exp.cost.sum():,.0f}")
+    # output:
+    #   wrote .../data/hotel_booking_geo_experiment.csv | shape: (6900, 6)
+    #   experiment-period mean bookings: control 734.6  treatment 832.3  (ATE ~ 97.7)
+    #   total ad cost: $50,260
+    #   -> 6900 rows (100 geos x 69 days); treatment averages ~98 more bookings/day during the test.
