@@ -133,10 +133,20 @@ def main():
     # WOULD have done with no ads; the gap above that prediction is the causal lift. This is
     # the idea behind Google's CausalImpact and Facebook's GeoLift; it strips out seasonality.
     daily = (df.groupby(["date", "assignment"]).bookings.sum().unstack("assignment").sort_index())
-    per = df.groupby("date").period.first().reindex(daily.index)
+    # daily: shape (69, 2) -- one row per day, columns = arms (totals across all geos). Sample:
+    #                control  treatment
+    #   2015-01-06    28000    28073   (pre / period 0: no ads -> arms ~equal)
+    #   2015-02-16    35810    40573   (test / period 1: ads on; note control ALSO rose = seasonality)
+    per = df.groupby("date").period.first().reindex(daily.index)   # date -> 0 (pre) or 1 (test)
     reg = LinearRegression().fit(daily.loc[per == 0, ["control"]], daily.loc[per == 0, "treatment"])
+    #   fitted on PRE only:  treatment ~= 185.3 + 0.9928 * control   (~1:1 slope; arms were balanced)
     cf = reg.predict(daily.loc[per == 1, ["control"]])           # counterfactual treatment
+    #   test-day example: control=35810 -> cf=35736 (no-ads expectation) vs actual=40573 -> +4836 from ads.
+    #   cf already includes the seasonal rise (it's built from the risen control), so the gap is
+    #   ONLY the ad effect, not seasonality.
     tbr_lift = (daily.loc[per == 1, "treatment"].values - cf).sum() / cf.sum() * 100
+    #   sum actual 1,165,162 - sum cf 1,026,191 = +138,970 extra bookings  ->  +13.5% lift.
+    #   (a naive "28k -> 40k = +43%" would be wrong; most of that is seasonality, which TBR removes.)
     print(f"\n[bonus] TBR relative lift cross-check: {tbr_lift:+.1f}%")
     # output:  [bonus] TBR relative lift cross-check: +13.5%
     #   -> a second, independent method agrees: the ads lifted bookings ~+13-14%.
