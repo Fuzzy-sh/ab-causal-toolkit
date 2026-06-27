@@ -4,15 +4,15 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent / "src"))
 
-import causal_inference
-import geo_experiment_tbr
+import geo_experiment
+import cancellation_analysis
 
-print("=" * 70)
-print("1) CAUSAL INFERENCE  —  hotel_cancellation.csv  (observational)")
-print("=" * 70)
-causal_inference.main()
+print("=" * 72)
+print("1) GEO EXPERIMENT (A/B test) — does ad spend increase bookings?")
+print("=" * 72)
+geo_experiment.main()
 
-print("\n" + "=" * 70)
-print("2) GEO EXPERIMENT (TBR)  —  hotel_booking_geo_experiment.csv  (randomized geos)")
-print("=" * 70)
-geo_experiment_tbr.main()
+print("\n" + "=" * 72)
+print("2) CANCELLATION ANALYSIS — will reducing lead time reduce cancellations?")
+print("=" * 72)
+cancellation_analysis.main()
