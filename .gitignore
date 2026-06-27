@@ -1,0 +1,7 @@
+# large, downloadable on demand via src/download_data.py
+data/hotel_cancellation.csv
+
+__pycache__/
+*.pyc
+.DS_Store
+.ipynb_checkpoints/
