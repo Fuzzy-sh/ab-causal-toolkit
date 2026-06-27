@@ -1,11 +1,20 @@
-"""Geo-experiment A/B analysis — Python port of Learning Lab 89 (script 1).
+"""Geo-experiment A/B analysis — Python port of Learning Lab 89, script 1 (the BEGINNER
+section). This is a randomized controlled experiment (RCT) — the same idea behind clinical
+trials: split into a CONTROL group and a TREATMENT group, then compare.
 
-Question 1: does ad spend increase bookings?   (average treatment effect)
-Question 2: by how much?                        (return on ad spend, ROAS)
+In the lab's three-layer causal hierarchy (association -> intervention -> counterfactual),
+an A/B test is the INTERVENTION layer: we actually do something (run ads) and measure the
+effect, so it is already a form of causal inference.
+
+Two business questions:
+    Q1. does ad spend increase bookings?   -> the average treatment effect (ATE)
+    Q2. by how much / was it worth it?      -> return on ad spend (ROAS)
 
 Primary method (what Matt does): a two-sided t-test on experiment-period bookings,
-control vs treatment. The difference in means IS the average treatment effect (ATE);
-it equals the coefficient of  lm(bookings ~ assignment).  TBR is added as a bonus.
+control vs treatment. The difference in means IS the ATE. A neat fact he highlights:
+that t-test is equivalent to a linear regression  lm(bookings ~ assignment)  — the
+treatment coefficient equals the ATE. That equivalence is why regression generalises to
+harder problems with confounders later. TBR is added at the end as a bonus cross-check.
 
 R -> Python:  t.test -> scipy.stats.ttest_ind ;  lm -> LinearRegression
 """
@@ -20,15 +29,20 @@ from generate_geo_data import ensure_geo_data
 
 def main():
     df = pd.read_csv(ensure_geo_data(), parse_dates=["date"])
-    pre = df[df.period == 0]
-    exp = df[df.period == 1]
+    pre = df[df.period == 0]      # before the ads (period 0)
+    exp = df[df.period == 1]      # while the ads are live (period 1)
 
-    # --- 1. check the experiment is set up properly (balance) ---
+    # --- 1. Is the experiment set up properly? (check BEFORE trusting any result) ---
+    # We want a ~50/50 split and a decent sample size (>30). Here each arm has many
+    # geo-days, and the PRE-period bookings should be roughly equal between arms — if the
+    # groups already differ before any ads, the comparison is broken.
     print("Balance check (pre-intervention):")
     print("  rows  ", pre.assignment.value_counts().to_dict())
     print("  bookings sum", pre.groupby("assignment").bookings.sum().round(0).to_dict())
 
-    # --- 2. experiment-period group means (raw + log) ---
+    # --- 2. Experiment-period group summary (raw mean, log mean, cost) ---
+    # Bookings are skewed across geos, so Matt also looks at the log mean to compare the
+    # centres of the two distributions more fairly.
     g = exp.groupby("assignment")
     summary = pd.DataFrame({
         "mean_bookings": g.bookings.mean(),
@@ -38,22 +52,29 @@ def main():
     print("\nExperiment-period summary:")
     print(summary.round(2))
 
-    # --- 3. two-sided t-test: difference in means = ATE ---
+    # --- 3. Two-sided t-test: difference in means = average treatment effect ---
+    # H0: no difference in mean bookings between control and treatment.
+    # The p-value is the probability of seeing a gap this big if H0 were true; small p =>
+    # reject H0 => there is a treatment effect.
     ctrl = exp.loc[exp.assignment == "control", "bookings"].values
     treat = exp.loc[exp.assignment == "treatment", "bookings"].values
-    t, p = stats.ttest_ind(treat, ctrl, equal_var=False)
+    t, p = stats.ttest_ind(treat, ctrl, equal_var=False)          # Welch (unequal variance)
     ate = treat.mean() - ctrl.mean()
     se = np.sqrt(treat.var(ddof=1)/len(treat) + ctrl.var(ddof=1)/len(ctrl))
-    ci = (ate - 1.96 * se, ate + 1.96 * se)
+    ci = (ate - 1.96 * se, ate + 1.96 * se)                       # ~95% confidence interval
     print(f"\nTwo-sided t-test:  ATE = {ate:.1f}  (95% CI [{ci[0]:.1f}, {ci[1]:.1f}])  "
           f"t = {t:.2f}  p = {p:.3f}")
+    # NOTE: the CI is wide and nearly touches zero. Ad effects are noisy — this is exactly
+    # why the lab follows up with CausalImpact / GeoLift (see the TBR cross-check below).
 
-    # --- 3b. lm cross-check: coef on assignment == ATE ---
+    # --- 3b. lm cross-check: the regression coefficient on assignment == the ATE ---
     Xt = (exp.assignment == "treatment").astype(int).values.reshape(-1, 1)
     coef = LinearRegression().fit(Xt, exp.bookings.values).coef_[0]
     print(f"lm(bookings ~ assignment) treatment coefficient = {coef:.1f}  (matches the ATE)")
 
-    # --- 4. business answer: bookings increase + ROAS ---
+    # --- 4. Business answers: incremental bookings + ROAS ---
+    # Total incremental bookings = ATE per geo-day x number of treated geo-days.
+    # ROAS = incremental bookings value / ad spend. >1 means the ads paid for themselves.
     n_treat_obs = len(treat)
     cost = exp.loc[exp.assignment == "treatment", "cost"].sum()
     bookings_increase = n_treat_obs * ate
@@ -61,11 +82,15 @@ def main():
     print(f"\nbookings increase = {n_treat_obs} obs x {ate:.1f} = ${bookings_increase:,.0f}")
     print(f"ad spend = ${cost:,.0f}   =>   ROAS = {roas:.2f}x")
 
-    # --- 5. bonus: Time-Based Regression cross-check ---
+    # --- 5. Bonus: Time-Based Regression (the intermediate technique) ---
+    # Instead of a flat mean comparison, use the CONTROL geos as a "synthetic counterfactual":
+    # fit treatment-vs-control on the PRE period, predict what treatment WOULD have been
+    # during the test, and the gap above that prediction is the lift. This is the idea behind
+    # Google's CausalImpact and Facebook's GeoLift, and it accounts for shared seasonality.
     daily = (df.groupby(["date", "assignment"]).bookings.sum().unstack("assignment").sort_index())
     per = df.groupby("date").period.first().reindex(daily.index)
     reg = LinearRegression().fit(daily.loc[per == 0, ["control"]], daily.loc[per == 0, "treatment"])
-    cf = reg.predict(daily.loc[per == 1, ["control"]])
+    cf = reg.predict(daily.loc[per == 1, ["control"]])           # counterfactual treatment
     tbr_lift = (daily.loc[per == 1, "treatment"].values - cf).sum() / cf.sum() * 100
     print(f"\n[bonus] TBR relative lift cross-check: {tbr_lift:+.1f}%")
 
