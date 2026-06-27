@@ -77,7 +77,14 @@ def generate(seed: int = 123) -> pd.DataFrame:
     rows = []
     for gi, geo in enumerate(geos):
         grp = assignment[gi]
-        # the causal lift applies ONLY to treated geos AND only while the ads are live
+        # 'assignment' and 'period' are TWO SEPARATE dimensions -> a 2x2 design:
+        #   assignment = WHICH geos (control vs treatment); fixed for all time
+        #   period     = WHEN (0 = pre/no-ads, 1 = campaign live); applies to all geos
+        # The ads (the real intervention) happen in only ONE cell: treatment AND period 1.
+        #   control geos:           never get ads (period 0 and 1)
+        #   treatment, period 0:    no ads yet (just "the group that WILL be treated")
+        #   treatment, period 1:    ADS ON  <-- the only place lift/cost are nonzero
+        # So period==1 alone is NOT "treated" -- control geos are in period 1 too, ad-free.
         lift = np.where((is_exp == 1) & (grp == "treatment"), 1 + LIFT, 1.0)
         lam = np.clip(base[gi] * season * lift, 1, None)
         bookings = rng.poisson(lam)                       # Poisson day-to-day noise

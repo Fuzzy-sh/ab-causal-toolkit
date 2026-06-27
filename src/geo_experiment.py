@@ -29,13 +29,19 @@ from generate_geo_data import ensure_geo_data
 
 def main():
     df = pd.read_csv(ensure_geo_data(), parse_dates=["date"])
+    # 'assignment' (control/treatment) = WHICH geos; 'period' (0/1) = WHEN. They're separate.
+    # The ads only run where BOTH hold (treatment AND period 1); control is ad-free in both
+    # periods. period 0 (pre-ads) is never used to measure the effect -- it has two OTHER jobs:
+    #   job #1: prove the two arms were equivalent before ads (balance check, below)
+    #   job #2: build the "no-ads" counterfactual for the TBR cross-check (bottom of file)
     pre = df[df.period == 0]      # before the ads (period 0)
     exp = df[df.period == 1]      # while the ads are live (period 1)
 
-    # --- 1. Is the experiment set up properly? (check BEFORE trusting any result) ---
-    # We want a ~50/50 split and a decent sample size (>30). Here each arm has many
-    # geo-days, and the PRE-period bookings should be roughly equal between arms — if the
-    # groups already differ before any ads, the comparison is broken.
+    # --- 1. Is the experiment set up properly? (check BEFORE trusting any result) --- [period 0, job #1]
+    # We want a ~50/50 split and a decent sample size (>30). Since NO ads run in period 0, the
+    # two arms should look identical there; the PRE-period bookings being ~equal proves the
+    # groups started the same. If they already differed before any ads, the experiment is
+    # broken and the later result is meaningless.
     print("Balance check (pre-intervention):")
     print("  rows  ", pre.assignment.value_counts().to_dict())
     print("  bookings sum", pre.groupby("assignment").bookings.sum().round(0).to_dict())
@@ -73,6 +79,13 @@ def main():
     treat = exp.loc[exp.assignment == "treatment", "bookings"].values
     t, p = stats.ttest_ind(treat, ctrl, equal_var=False)          # Welch (unequal variance)
     ate = treat.mean() - ctrl.mean()
+    # SE = standard error of the difference in means = how noisy the ATE estimate is.
+    #   var(ddof=1)  -> unbiased sample variance (divide by n-1, not n)
+    #   var / n      -> variance of a sample MEAN (s^2 / n): more data -> steadier mean
+    #   the two group-mean variances ADD (independent groups), then sqrt -> back to bookings.
+    #   This is the Welch (unpooled) SE, matching equal_var=False above.
+    #   Used below: t ~ ATE/SE  and  CI = ATE +/- 1.96*SE. It's large here because bookings
+    #   are highly skewed across geos -> wide CI -> the effect only just clears significance.
     se = np.sqrt(treat.var(ddof=1)/len(treat) + ctrl.var(ddof=1)/len(ctrl))
     ci = (ate - 1.96 * se, ate + 1.96 * se)                       # ~95% confidence interval
     print(f"\nTwo-sided t-test:  ATE = {ate:.1f}  (95% CI [{ci[0]:.1f}, {ci[1]:.1f}])  "
@@ -104,11 +117,13 @@ def main():
     #   ad spend = $50,260   =>   ROAS = 2.72x
     #   -> the campaign generated ~$137k in extra bookings for $50k spend: ~$2.72 back per $1.
 
-    # --- 5. Bonus: Time-Based Regression (the intermediate technique) ---
+    # --- 5. Bonus: Time-Based Regression (the intermediate technique) --- [period 0, job #2]
     # Instead of a flat mean comparison, use the CONTROL geos as a "synthetic counterfactual":
-    # fit treatment-vs-control on the PRE period, predict what treatment WOULD have been
-    # during the test, and the gap above that prediction is the lift. This is the idea behind
-    # Google's CausalImpact and Facebook's GeoLift, and it accounts for shared seasonality.
+    # In period 0 NO ads run anywhere, so the control->treatment relationship there is the
+    # NATURAL baseline (shared seasonality, relative market sizes). We learn it on period 0,
+    # then in period 1 feed control's actual bookings through it to predict what treatment
+    # WOULD have done with no ads; the gap above that prediction is the causal lift. This is
+    # the idea behind Google's CausalImpact and Facebook's GeoLift; it strips out seasonality.
     daily = (df.groupby(["date", "assignment"]).bookings.sum().unstack("assignment").sort_index())
     per = df.groupby("date").period.first().reindex(daily.index)
     reg = LinearRegression().fit(daily.loc[per == 0, ["control"]], daily.loc[per == 0, "treatment"])
