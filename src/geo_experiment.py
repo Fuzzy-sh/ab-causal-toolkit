@@ -97,6 +97,14 @@ def main():
     # why the lab follows up with CausalImpact / GeoLift (see the TBR cross-check below).
 
     # --- 3b. lm cross-check: the regression coefficient on assignment == the ATE ---
+    # what the model sees and learns (real values from this dataset):
+    #   INPUT  Xt: shape (2800, 1) -- one column of 0/1 (0=control, 1=treatment), one row per geo-day
+    #   INPUT  y : exp.bookings.values, shape (2800,) -- bookings that geo-day
+    #   sample (Xt, y) pairs:  (0, 61)  (0, 54)  (0, 62)  (1, 200)  (1, 184)  (1, 181)
+    #   FITTED line:  bookings ~= 734.59 + 97.67 * Xt
+    #       Xt = 0 (control)   -> predicts 734.59  = the control mean
+    #       Xt = 1 (treatment) -> predicts 832.26  = the treatment mean
+    #   OUTPUT coef_[0] = 832.26 - 734.59 = 97.67 = the ATE   (intercept_ = control mean, unused here)
     Xt = (exp.assignment == "treatment").astype(int).values.reshape(-1, 1)
     coef = LinearRegression().fit(Xt, exp.bookings.values).coef_[0]
     print(f"lm(bookings ~ assignment) treatment coefficient = {coef:.1f}  (matches the ATE)")
