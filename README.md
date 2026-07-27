@@ -1,18 +1,58 @@
-# Causal Inference & A/B Testing on Hotel Bookings (Python)
+# Causal Inference & A/B Testing on Hotel Bookings
 
-A **Python port of Business Science's Learning Lab 89** — *"Causal Inference and A/B
-Testing for Data Scientists in R (Feat. Tidymodels)"* by Matt Dancho. Two hotel data
-science problems, two techniques, reproduced with `scikit-learn` / `scipy` instead of
-`tidymodels`.
+Two hotel problems that sit at different rungs of the causal ladder, and the methods each
+one actually needs.
 
-| # | Problem | Data | Method |
-|---|---|---|---|
-| 1 | Does **ad spend** increase **bookings**? | `hotel_booking_geo_experiment.csv` | **Geo experiment** → two-sided t-test (= `lm`) → ATE & ROAS (+ TBR cross-check) |
-| 2 | Will reducing **lead time** reduce **cancellations**? | `hotel_cancellation.csv` (real, 119k) | **Association analysis** → penalized logistic regression → log-odds risk → bootstrap CIs |
+| # | Problem | Data | Stage | Method |
+|---|---|---|---|---|
+| 1 | Does **ad spend** increase **bookings**? | synthetic geo experiment | **intervention** | Geo experiment → t-test / regression → ATE & ROAS, time-based regression, **simulation power analysis** |
+| 2 | Will reducing **lead time** reduce **cancellations**? | real public dataset, 119k bookings | **association** | Penalised logistic regression → log-odds risk → bootstrap CIs |
 
-Problem 1 is a true randomized experiment (markets randomized to control/treatment).
-Problem 2 is the *pre-experiment* stage: use modelling to find an actionable, causal-looking
-driver and justify designing an experiment.
+Problem 1 is a true randomised experiment. Problem 2 is the *pre-experiment* stage: use
+modelling to find an actionable driver worth spending an experiment on.
+
+---
+
+## The finding worth reading
+
+The geo experiment recovers an almost exactly correct point estimate — and still fails to
+reach significance:
+
+```
+true effect built into the data : 70.4 bookings/geo/day  (11% lift)
+
+difference in means (t-test)    : ATE 71.6   95% CI [-3.1, 146.3]   p = 0.060
+time-based regression (TBR)     : +11.3% lift
+```
+
+The estimate is right. The confidence interval spans zero. A team reading only the p-value
+would conclude "ads don't work" and cut the budget — on an experiment that was **never
+capable of detecting the effect in the first place.**
+
+`src/power_analysis.py` shows this was predictable before spending a dollar. Simulating the
+whole design end-to-end, inheriting the skewed market sizes and the balancing rule:
+
+| Markets per arm | Minimum detectable effect (80% power) |
+|---:|---:|
+| 30 | 20.3% |
+| 60 | **14.9%** |
+| 120 | 11.5% |
+| 250 | 8.5% |
+
+The design ships **60 markets per arm → MDE ≈ 15%**, against a true effect of **11%**. Power
+at the real effect size is **0.36**. The experiment was a coin flip, and no amount of careful
+analysis afterwards fixes that.
+
+**Two conclusions that generalise:**
+
+1. **Run the power analysis before the experiment, by simulation.** Geo data breaks textbook
+   sample-size formulas — market sizes are heavily skewed, so variance is driven by which arm
+   the large metros land in rather than by the market count. Simulating the actual design
+   inherits that automatically.
+2. **Use the pre-period.** The t-test discards it and lands on p = 0.060. TBR fits the
+   control→treatment relationship before the intervention and projects a counterfactual
+   through the test window, recovering +11.3% against a true 11%. When pre-intervention data
+   exists, throwing it away is leaving precision on the table.
 
 ---
 
@@ -23,92 +63,66 @@ pip install -r requirements.txt
 python run_all.py
 ```
 
-This downloads the real cancellation dataset, generates the geo-experiment dataset, and
-runs both analyses. Or run each on its own:
+Generates the geo dataset, downloads the real cancellation dataset, and runs everything. Or
+individually:
 
 ```bash
-python src/geo_experiment.py           # ad-spend A/B test
-python src/cancellation_analysis.py    # lead-time cancellation analysis
+python src/generate_geo_data.py     # build the geo-experiment dataset
+python src/geo_experiment.py        # ad-spend A/B test (t-test, regression, ROAS, TBR)
+python src/power_analysis.py        # design analysis: power curves and MDE
+python src/cancellation_analysis.py # lead-time logistic regression + bootstrap
 ```
 
 ---
 
-## 1. Geo experiment — `hotel_booking_geo_experiment.csv`
+## 1. Geo experiment
 
-A market-level A/B test. Because cookies can no longer track conversions, the "treatment"
-(Google display ads) is administered by **geography**: whole geos are randomized to control
-or treatment.
+When cookie-based attribution breaks, you can no longer tie a web impression to a booking
+per user. The standard workaround is to randomise **whole geographic markets** and serve ads
+only in treated ones. The unit of analysis becomes the geo-day.
 
 | Column | Meaning |
 |---|---|
-| `date` | daily date (pre-period + experiment window Feb 16 – Mar 15, 2015) |
-| `geo` | geographic market id (integer; different cities) |
-| `assignment` | `control` (no ads) or `treatment` (ads) |
+| `date` | daily date (pre-period + 35-day test window) |
+| `geo` | market id |
+| `assignment` | `control` (never ads) or `treatment` (ads during the test) |
 | `period` | `0` = pre-intervention · `1` = experiment running |
-| `bookings` | KPI / response — daily bookings in that geo |
-| `cost` | ad spend (0 for control / pre-period; >0 for treated geos during the test) |
+| `bookings` | KPI — daily bookings in that market |
+| `cost` | ad spend (0 for control and for the pre-period) |
 
-**Method:** compare experiment-period bookings, control vs treatment, with a two-sided
-t-test. The difference in means is the **average treatment effect (ATE)** — and equals the
-coefficient of `lm(bookings ~ assignment)`. Then ROAS = (ATE × #treatment obs) / ad spend.
+`assignment` and `period` are two separate dimensions — a 2×2 design. Ads run in exactly one
+cell: treatment **and** period 1. Control markets exist in period 1 too, ad-free, so
+`period == 1` alone does not mean "treated". Getting this wrong is the most common way a geo
+analysis silently measures seasonality instead of advertising.
 
-**Reproduced result** (matches the lab's headline numbers):
+**Why the data is synthetic.** Real geo-experiment data is commercially sensitive and
+essentially never published. Simulating it has a second advantage: the true effect is known,
+so the estimators can be *scored* rather than merely compared to each other. The generator
+(`src/generate_geo_data.py`) documents every parameter and deliberately builds in the three
+things that make these tests hard — skewed market sizes, shared seasonality, and an effect
+small relative to between-geo variance.
 
-| | control | treatment |
-|---|---|---|
-| mean bookings / geo / day | ~735 | ~832 |
-
-```
-ATE ≈ 98 bookings   (95% CI ≈ [12, 184], p ≈ 0.03)   — wide CI: ad effects are noisy
-bookings increase ≈ $137k   ad spend ≈ $50k   ROAS ≈ 2.7x
-TBR cross-check ≈ +13–14% lift
-```
-
-The wide, near-borderline confidence interval is the real lesson — which is why geo tests
-are usually followed up with Time-Based Regression / CausalImpact / GeoLift (TBR is included
-as a bonus cross-check).
-
-## 2. Cancellation analysis — `hotel_cancellation.csv`
+## 2. Cancellation analysis
 
 The real [Hotel Booking Demand dataset](https://www.sciencedirect.com/science/article/pii/S2352340918315191)
 (Antonio, Almeida & Nunes, 2019): 119,390 bookings, 32 columns, target `is_canceled`.
-Key columns used: `lead_time` (days from booking to arrival), `deposit_type`,
-`market_segment`, `country`, `previous_cancellations`, `total_of_special_requests`,
-plus engineered `total_stay`, `total_guests`, `different_room_assigned`.
 
-**Method:** 37% of bookings cancel (~$30M problem). After feature engineering, bin
-`lead_time` into four buckets and fit a **penalized (elastic-net) logistic regression**;
-read the lead-time coefficients as log-odds risk, then bootstrap their confidence intervals.
-
-**Reproduced result:**
+**Method.** 37% of bookings cancel (~$30M). After feature engineering, bin `lead_time` into
+four buckets and fit a penalised (elastic-net) logistic regression; read the lead-time
+coefficients as log-odds risk, then bootstrap their confidence intervals.
 
 ```
 cancellation rate 37.0%   (44,224 cancellations ≈ $30M)
-penalized logistic regression AUC ≈ 0.88
+penalised logistic regression AUC ≈ 0.88
 lead time 161+ days → ~5x cancellation risk vs the nearest bin
 shifting a guest 161+ days → 18–69 days cuts risk ~38%
-=> actionable (discount to book sooner) → justifies designing an experiment
 ```
 
----
-
-## Method ↔ tool map (R → Python)
-
-| Step | R / tidymodels | Python (here) |
-|---|---|---|
-| A/B test | `t.test` / `lm` | `scipy.stats.ttest_ind` / `LinearRegression` |
-| Geo lift cross-check | `CausalImpact` / `GeoLift` | Time-Based Regression via `LinearRegression` |
-| Penalized logistic | `logistic_reg(penalty, mixture)` / `glmnet` | `LogisticRegression(penalty="elasticnet", solver="saga")` |
-| Bootstrap CIs | `rsample::bootstraps` | resampling loop + `np.percentile` |
-
-## Notes on the data
-
-- `hotel_cancellation.csv` is the **real** public dataset (downloaded on first run; gitignored, ~16 MB).
-- `hotel_booking_geo_experiment.csv` is a **reconstruction** of the members-only course file,
-  **calibrated to reproduce the lab's published numbers** (≈718/814 bookings, ATE ≈ 96, ROAS ≈ 2.7).
-  Regenerate it with `python src/generate_geo_data.py`.
-- Absolute logistic coefficients differ slightly from the lab's (different feature subset /
-  reference bin), but the AUC, the $30M framing, and the ~36–38% risk-reduction lesson match.
+This is an **association** result, not a causal one, and the distinction is the point:
+long-lead-time bookings may cancel more *because* of the lead time, or because the kind of
+traveller who books eleven months ahead differs systematically. The analysis cannot separate
+those. What it does is identify a lever worth the cost of an experiment — which is exactly
+what Problem 1 is.
 
 ## Repo layout
 
@@ -117,12 +131,28 @@ causal-ab-hotel/
 ├── run_all.py
 ├── requirements.txt
 ├── data/
-│   └── hotel_booking_geo_experiment.csv   # generated (committed)
+│   ├── hotel_booking_geo_experiment.csv   # generated (committed)
+│   └── power_curve.csv                    # generated by power_analysis.py
 └── src/
     ├── download_data.py          # fetch the real cancellation dataset
     ├── generate_geo_data.py      # build the geo-experiment dataset
-    ├── geo_experiment.py         # ad-spend A/B test (t-test, ROAS, TBR)
+    ├── geo_experiment.py         # t-test, regression, ROAS, TBR
+    ├── power_analysis.py         # simulation power curves + MDE
     └── cancellation_analysis.py  # lead-time logistic regression + bootstrap
 ```
 
-*Credit: original R lab by [Matt Dancho / Business Science](https://www.youtube.com/watch?v=Otb340lyiAQ). This repo is an independent Python re-implementation for learning.*
+## Limitations
+
+- **The geo data is my own simulation.** It demonstrates methodology; it cannot validate it
+  on real advertising data, where interference between neighbouring markets and non-random
+  ad delivery both matter and are not modelled here.
+- **No spillover.** Markets are assumed independent. Real geos leak — people travel, and
+  media footprints do not respect market boundaries — which biases the ATE toward zero.
+- **Problem 2 is associational.** Bootstrap intervals quantify sampling uncertainty, not
+  confounding. The lead-time effect is a hypothesis to test, not an established cause.
+- **Single scenario.** Power results are specific to this skew and effect size; the curves
+  should be regenerated for any real design.
+
+*Methodology follows standard geo-experiment practice (matched-market assignment, time-based
+regression counterfactuals); Problem 2 uses the public Antonio, Almeida & Nunes (2019)
+dataset, cited above.*

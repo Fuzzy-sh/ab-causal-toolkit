@@ -1,5 +1,4 @@
-"""Hotel-cancellation analysis — Python port of Learning Lab 89, script 3 (the ADVANCED
-section, and the most realistic of the three).
+"""Hotel-cancellation analysis: which lever should we experiment on next?
 
 This is the PRE-EXPERIMENT / ASSOCIATION stage of the causal hierarchy. We are NOT applying
 a treatment here. The goal is to use modelling to understand the system and DESIGN a good
@@ -11,7 +10,7 @@ bookings cancel — at ~$200/night x ~3.4 nights that is roughly a $30M problem,
 small reduction is worth millions.
 
 The narrowed, ACTIONABLE hypothesis: "will reducing lead time reduce cancellations?"
-    Matt contrasts two candidate questions:
+    Two candidate questions are worth contrasting:
       - "do groups cancel more?"  -> BAD question: you can't run an experiment on it (you
         won't ban groups), so it isn't actionable.
       - "will reducing lead time reduce cancellations?" -> GOOD question: you CAN influence

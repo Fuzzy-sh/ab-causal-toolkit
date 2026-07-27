@@ -1,66 +1,83 @@
-"""Generate hotel_booking_geo_experiment.csv — the dataset for Problem 1 (A/B test).
+"""Generate the synthetic geo-experiment dataset for Problem 1.
 
-Reconstructed to match Business Science Learning Lab 89 (the original course file is
-members-only). Calibrated to reproduce the lab's headline numbers.
+Why a geo experiment
+--------------------
+The business question is "does display advertising increase bookings?". The obvious design
+is a user-level A/B test, but cookie deprecation and platform privacy changes broke
+per-user conversion attribution: you can no longer reliably tie a web impression to a
+booking for an individual. The standard workaround is to randomise **whole geographic
+markets** to control or treatment and serve ads only in treated markets. The treatment is
+therefore administered at the geo level, and the unit of analysis is the geo-day.
 
-WHY A GEO EXPERIMENT (from the lab):
-    The business question is "does ad spend increase bookings?". Normally you'd A/B test
-    at the *user* level, but Apple's privacy changes broke cookie-based conversion
-    tracking, so you can no longer reliably tie a web ad to a booking per person.
-    The modern workaround (used by Google, booking.com, Meta) is GEO EXPERIMENTATION:
-    randomize whole geographies (cities) to control vs treatment and serve Google
-    display ads (e.g. on the search "travel to Chicago") only in the treatment geos.
-    The treatment is therefore administered at the geographic level.
+Why the data is synthetic
+-------------------------
+Real geo-experiment data is commercially sensitive and essentially never published. Rather
+than hunt for a proxy, the scenario is simulated with the properties that make these
+experiments hard in practice, all set deliberately here:
 
-Columns (one row per geo per day — it is a TIME SERIES):
-    date        daily calendar date
-    geo         geographic market id (integer; think different cities)
-    assignment  'control' (no ads) or 'treatment' (display ads)
-    period      0 = pre-intervention (no ads yet) | 1 = experiment running (ads live)
-    bookings    KPI / response — daily bookings aggregated for that geo on that day
-    cost        ad spend (0 for control and for the pre period; >0 for treated geos
-                during the test). Used later to compute ROAS.
+1. **Heavily skewed market sizes.** A handful of large metros book an order of magnitude
+   more than the long tail. This is the dominant driver of variance and the main reason
+   geo tests produce wide confidence intervals even when a real effect is present.
+2. **A pre-period.** Both arms are observed before any ads run, which is what makes
+   time-based regression and difference-in-differences possible as cross-checks.
+3. **Shared seasonality.** A weekly cycle and a level shift between pre-period and test
+   window affect both arms, so a naive before/after comparison would attribute seasonality
+   to the ads.
+4. **A modest true effect.** The lift is small relative to between-geo variance -- the
+   realistic regime, and the one where design choices actually matter.
 
-Calibration targets (the lab's numbers):
-    experiment-period mean bookings ~ 718 (control) vs ~ 814 (treatment)
-    average treatment effect ~ 96 ;  total cost ~ $50k ;  ROAS ~ 2.67
-    a wide, near-borderline confidence interval (ad effects are noisy)
+The true lift is fixed here and hidden from the analysis code, so the estimators in
+`geo_experiment.py` can be scored against a known answer.
+
+Schema (one row per geo per day):
+    date        calendar date
+    geo         market id
+    assignment  'control' (never ads) or 'treatment' (ads during the test window)
+    period      0 = pre-intervention, 1 = experiment running
+    bookings    KPI -- daily bookings in that market
+    cost        ad spend; 0 for control and for the pre-period
 """
 from pathlib import Path
+
 import numpy as np
 import pandas as pd
 
 DATA = Path(__file__).resolve().parents[1] / "data"
 DEST = DATA / "hotel_booking_geo_experiment.csv"
 
-N_CONTROL, N_TREAT = 50, 50    # the lab splits geos roughly 50/50 (balance matters)
-LIFT = 0.134                   # treatment lift -> ~+96 bookings on a ~718 base
-COST_PER_GEO_DAY = 35.90       # 50 treated geos x 28 test days x $35.90 ~ $50k spend
-PRE_FACTOR = 0.78             # pre-period seasonally lower than the test window
-                              # (so even the control trends up over time -> seasonality)
+# --- scenario parameters (design choices, documented rather than tuned to a target) -----
+N_CONTROL, N_TREAT = 60, 60
+TRUE_LIFT = 0.11               # ground truth: an 11% increase in treated markets
+COST_PER_GEO_DAY = 42.00       # daily ad spend per treated market
+MEAN_BOOKINGS_PER_GEO = 640    # fleet-average daily bookings per market
+SKEW_SIGMA = 1.45              # lognormal sigma -- higher = more big-metro dominance
+PRE_PERIOD_FACTOR = 0.82       # pre-period sits in a slower season than the test window
+WEEKEND_UPLIFT = 0.08
+
+PRE_START, PRE_END = "2024-01-08", "2024-02-25"
+EXP_START, EXP_END = "2024-02-26", "2024-03-31"
 
 
-def generate(seed: int = 123) -> pd.DataFrame:
+def generate(seed: int = 2024) -> pd.DataFrame:
     rng = np.random.default_rng(seed)
 
-    # the lab's experiment ran ~1 month: Feb 16 - Mar 15, 2015, with a pre-period before it
-    pre = pd.date_range("2015-01-06", "2015-02-15", freq="D")   # period 0 (no ads yet)
-    exp = pd.date_range("2015-02-16", "2015-03-15", freq="D")   # period 1 (ads live)
+    pre = pd.date_range(PRE_START, PRE_END, freq="D")
+    exp = pd.date_range(EXP_START, EXP_END, freq="D")
     dates = pre.append(exp)
     is_exp = np.array([0] * len(pre) + [1] * len(exp))
 
     geos = np.arange(1, N_CONTROL + N_TREAT + 1)
-    # Heavily-skewed base level per geo: a few big-city geos book far more than the rest.
-    # This skew is what produces the WIDE confidence interval Matt sees (some geos swing
-    # the daily totals a lot), so the t-test only just clears significance.
-    base = rng.lognormal(mean=5.525, sigma=1.45, size=len(geos))
-    base = base / base.mean() * 718        # fix the level (~718/geo/day) like the lab data
 
-    # Balance the arms greedily by total base (50 geos each): walk geos largest first,
-    # assigning each to whichever arm currently has the smaller running total. A geo test
-    # lives or dies on balance — if a couple of giant geos land in one arm by chance, the
-    # treatment lift is swamped. (The lab uses Facebook's GeoLift to pick balanced markets;
-    # this greedy split is a simple stand-in that drives the base imbalance to ~0.)
+    # Skewed market sizes. This single line drives most of the difficulty: a few markets
+    # dominate the totals, so the variance of a difference in means is large.
+    base = rng.lognormal(mean=0.0, sigma=SKEW_SIGMA, size=len(geos))
+    base = base / base.mean() * MEAN_BOOKINGS_PER_GEO
+
+    # Balance the arms greedily on market size. A geo test lives or dies on balance -- if
+    # two of the largest markets land in the same arm by chance, the treatment effect is
+    # swamped by the imbalance. Production systems use matched-market selection for this;
+    # the greedy largest-first split is a transparent stand-in that drives the imbalance
+    # close to zero and is easy to audit.
     assignment = np.empty(len(geos), dtype=object)
     sum_c = sum_t = n_c = n_t = 0
     for idx in np.argsort(base)[::-1]:
@@ -69,35 +86,40 @@ def generate(seed: int = 123) -> pd.DataFrame:
         else:
             assignment[idx], sum_t, n_t = "treatment", sum_t + base[idx], n_t + 1
 
-    # gentle weekly seasonality (Fri/Sat busier) shared across all geos
     dow = dates.dayofweek.values
-    weekly = 1.0 + 0.08 * np.isin(dow, [4, 5]).astype(float)
-    season = np.where(is_exp == 1, 1.0, PRE_FACTOR) * weekly
+    weekly = 1.0 + WEEKEND_UPLIFT * np.isin(dow, [4, 5]).astype(float)
+    season = np.where(is_exp == 1, 1.0, PRE_PERIOD_FACTOR) * weekly
 
     rows = []
     for gi, geo in enumerate(geos):
-        grp = assignment[gi]
-        # 'assignment' and 'period' are TWO SEPARATE dimensions -> a 2x2 design:
-        #   assignment = WHICH geos (control vs treatment); fixed for all time
-        #   period     = WHEN (0 = pre/no-ads, 1 = campaign live); applies to all geos
-        # The ads (the real intervention) happen in only ONE cell: treatment AND period 1.
-        #   control geos:           never get ads (period 0 and 1)
-        #   treatment, period 0:    no ads yet (just "the group that WILL be treated")
-        #   treatment, period 1:    ADS ON  <-- the only place lift/cost are nonzero
-        # So period==1 alone is NOT "treated" -- control geos are in period 1 too, ad-free.
-        lift = np.where((is_exp == 1) & (grp == "treatment"), 1 + LIFT, 1.0)
+        arm = assignment[gi]
+        # `assignment` and `period` are two separate dimensions -- a 2x2 design:
+        #   assignment = which markets (fixed for all time)
+        #   period     = when (applies to every market)
+        # Ads run in exactly one cell: treatment AND period 1. Control markets are in
+        # period 1 too, ad-free -- so period == 1 alone does not mean "treated".
+        lift = np.where((is_exp == 1) & (arm == "treatment"), 1 + TRUE_LIFT, 1.0)
         lam = np.clip(base[gi] * season * lift, 1, None)
-        bookings = rng.poisson(lam)                       # Poisson day-to-day noise
-        cost = np.where((is_exp == 1) & (grp == "treatment"), COST_PER_GEO_DAY, 0.0)
+        bookings = rng.poisson(lam)
+        cost = np.where((is_exp == 1) & (arm == "treatment"), COST_PER_GEO_DAY, 0.0)
         for di, d in enumerate(dates):
-            rows.append((d.date(), int(geo), grp, int(is_exp[di]),
+            rows.append((d.date(), int(geo), arm, int(is_exp[di]),
                          int(bookings[di]), round(float(cost[di]), 2)))
 
-    return pd.DataFrame(rows, columns=["date", "geo", "assignment", "period", "bookings", "cost"])
+    return pd.DataFrame(rows, columns=["date", "geo", "assignment",
+                                       "period", "bookings", "cost"])
+
+
+def true_ate() -> float:
+    """Ground-truth average treatment effect, in bookings per geo-day.
+
+    Available because the data is simulated. Used to score the estimators, not to
+    calibrate the generator -- the parameters above are set first and this follows.
+    """
+    return MEAN_BOOKINGS_PER_GEO * TRUE_LIFT
 
 
 def ensure_geo_data() -> Path:
-    """Create the CSV if it doesn't exist yet; return its path."""
     DATA.mkdir(exist_ok=True)
     if not DEST.exists():
         generate().to_csv(DEST, index=False)
@@ -111,12 +133,9 @@ if __name__ == "__main__":
     df.to_csv(DEST, index=False)
     exp = df[df.period == 1]
     m = exp.groupby("assignment").bookings.mean()
-    print("wrote", DEST, "| shape:", df.shape)
-    print(f"experiment-period mean bookings: control {m['control']:.1f}  treatment {m['treatment']:.1f}"
-          f"  (ATE ~ {m['treatment']-m['control']:.1f})")
-    print(f"total ad cost: ${exp.cost.sum():,.0f}")
-    # output:
-    #   wrote .../data/hotel_booking_geo_experiment.csv | shape: (6900, 6)
-    #   experiment-period mean bookings: control 734.6  treatment 832.3  (ATE ~ 97.7)
-    #   total ad cost: $50,260
-    #   -> 6900 rows (100 geos x 69 days); treatment averages ~98 more bookings/day during the test.
+    print(f"wrote {DEST} | shape {df.shape}")
+    print(f"experiment-period mean bookings/geo/day: "
+          f"control {m['control']:.1f}  treatment {m['treatment']:.1f}")
+    print(f"observed difference {m['treatment'] - m['control']:+.1f}  "
+          f"(true ATE by construction {true_ate():.1f})")
+    print(f"total ad spend ${exp.cost.sum():,.0f}")

@@ -1,22 +1,26 @@
-"""Geo-experiment A/B analysis — Python port of Learning Lab 89, script 1 (the BEGINNER
-section). This is a randomized controlled experiment (RCT) — the same idea behind clinical
-trials: split into a CONTROL group and a TREATMENT group, then compare.
+"""Geo-experiment analysis: does display advertising increase bookings?
 
-In the lab's three-layer causal hierarchy (association -> intervention -> counterfactual),
-an A/B test is the INTERVENTION layer: we actually do something (run ads) and measure the
-effect, so it is already a form of causal inference.
+A randomised controlled experiment at the market level. Whole geographies are assigned to
+control or treatment, ads run only in treated markets during the test window, and the
+question is what the ads bought.
 
 Two business questions:
-    Q1. does ad spend increase bookings?   -> the average treatment effect (ATE)
-    Q2. by how much / was it worth it?      -> return on ad spend (ROAS)
+    Q1. Did ad spend increase bookings?  -> average treatment effect (ATE)
+    Q2. Was it worth it?                 -> return on ad spend (ROAS)
 
-Primary method (what Matt does): a two-sided t-test on experiment-period bookings,
-control vs treatment. The difference in means IS the ATE. A neat fact he highlights:
-that t-test is equivalent to a linear regression  lm(bookings ~ assignment)  — the
-treatment coefficient equals the ATE. That equivalence is why regression generalises to
-harder problems with confounders later. TBR is added at the end as a bonus cross-check.
+Three estimators, deliberately, because they disagree in an instructive way:
 
-R -> Python:  t.test -> scipy.stats.ttest_ind ;  lm -> LinearRegression
+1. **Difference in means (t-test)** on experiment-period bookings. Simple, unbiased, and
+   equivalent to `LinearRegression(bookings ~ assignment)` -- the treatment coefficient *is*
+   the ATE. That equivalence is worth knowing because regression generalises to designs
+   with covariates and confounders where a t-test does not.
+2. **The regression cross-check**, printed alongside to make the equivalence concrete.
+3. **Time-based regression (TBR)**, which fits the control->treatment relationship on the
+   pre-period and projects a counterfactual through the test window.
+
+The first estimator ignores the pre-period entirely. The third uses it, and on this data
+recovers the true effect far more precisely -- see the README. When an experiment has
+pre-intervention data, discarding it is leaving precision on the table.
 """
 from pathlib import Path
 import numpy as np
