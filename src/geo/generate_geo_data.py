@@ -42,7 +42,7 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
-DATA = Path(__file__).resolve().parents[1] / "data"
+DATA = Path(__file__).resolve().parents[2] / "data"
 DEST = DATA / "hotel_booking_geo_experiment.csv"
 
 # --- scenario parameters (design choices, documented rather than tuned to a target) -----

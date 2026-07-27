@@ -7,7 +7,7 @@ from pathlib import Path
 import urllib.request
 
 URL = "https://raw.githubusercontent.com/rfordatascience/tidytuesday/master/data/2020/2020-02-11/hotels.csv"
-DATA = Path(__file__).resolve().parents[1] / "data"
+DATA = Path(__file__).resolve().parents[2] / "data"
 DEST = DATA / "hotel_cancellation.csv"
 
 

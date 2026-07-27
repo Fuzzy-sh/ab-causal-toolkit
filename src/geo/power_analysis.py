@@ -128,7 +128,7 @@ def main() -> None:
           f"headline result {'clears' if gen.TRUE_LIFT > m_used else 'fails'} significance "
           f"but only just.")
 
-    out = Path(__file__).resolve().parents[1] / "data" / "power_curve.csv"
+    out = Path(__file__).resolve().parents[2] / "data" / "power_curve.csv"
     curve.to_csv(out, index=False)
     print(f"\nwrote {out}")
 
