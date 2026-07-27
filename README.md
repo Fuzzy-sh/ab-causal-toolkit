@@ -14,6 +14,11 @@ than merely compared to one another.
 | Randomisation impossible or broken | nothing — data is observational | propensity scores, balance diagnostics, IPW, AIPW | `src/causal.py` |
 | Per-user attribution impossible | whole geographic markets | geo experiment, time-based regression, simulation power analysis | `src/geo/` |
 
+**📓 Start here:** [`notebooks/01_ab_and_causal_walkthrough.ipynb`](notebooks/01_ab_and_causal_walkthrough.ipynb)
+walks through every method with commentary and rendered output — including two
+demonstrations the scripts don't show: a direct test of whether "doubly robust" is real, and
+what happens when a confounder is unmeasured.
+
 ```bash
 pip install -r requirements.txt
 python run_all.py            # everything
@@ -129,6 +134,8 @@ next step is an experiment, and why Part 2 exists.
 
 ```
 ab-causal-toolkit/
+├── notebooks/
+│   └── 01_ab_and_causal_walkthrough.ipynb   # narrated walkthrough with outputs
 ├── run_all.py                    # both halves, or --user / --geo
 ├── src/
 │   ├── simulate.py               # synthetic users with a known ground-truth effect
@@ -168,3 +175,31 @@ Nunes (2019) release, cited above.*
 ## License
 
 MIT
+
+
+## Two results worth the click
+
+From the notebook, both checking claims rather than repeating them:
+
+**Is "doubly robust" real?** Break each model in turn and see what survives.
+
+| Scenario | IPW bias | AIPW bias |
+|---|---:|---:|
+| both models correct | +0.11 | +0.10 |
+| propensity model broken | **+3.93** | **+0.11** |
+| outcome model broken | +0.11 | +0.11 |
+| both broken | +3.93 | +3.93 |
+
+AIPW tolerates *either* single failure. Neither method survives both — "doubly robust" means
+one of two, not assumption-free, and that last row is why the claim is worth testing.
+
+**What unmeasured confounding does.** Hide a real confounder from the estimator:
+
+```
+IPW with all confounders observed : $+3.11   (bias +0.11)
+IPW with confounders hidden       : $+6.93   (bias +3.93)
+balance on the variables we DID observe: max |SMD| = 0.0006  -> looks perfectly balanced
+```
+
+The diagnostic passes and the estimate is still wrong, because balance can only ever be
+checked on variables you have. This is the entire argument for randomising when you can.
